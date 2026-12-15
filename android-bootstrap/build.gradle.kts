@@ -24,10 +24,10 @@ java {
 dependencies {
     api("com.xingzhi:remote-config:2.0.1")
     api("com.xingzhi:license:2.0.0")
-    api("com.xingzhi:trusted-time:1.1.0")
+    api("com.xingzhi:trusted-time:1.2.0")
     api("org.jetbrains.kotlinx:kotlinx-datetime:0.6.1")
     api("co.touchlab:kermit:2.2.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")

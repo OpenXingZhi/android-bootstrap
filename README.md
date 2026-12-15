@@ -9,7 +9,7 @@ storage adapters.
 
 ## Dependency
 
-Coordinates: `com.xingzhi:android-bootstrap:1.2.0`
+Coordinates: `com.xingzhi:android-bootstrap:1.3.0`
 
 ```kotlin
 maven {
@@ -17,7 +17,7 @@ maven {
     credentials(PasswordCredentials::class)
 }
 
-implementation("com.xingzhi:android-bootstrap:1.2.0")
+implementation("com.xingzhi:android-bootstrap:1.3.0")
 ```
 
 `MonotonicDeviceTime` is the shared boot-id / elapsed-realtime adapter.
@@ -28,7 +28,7 @@ GitHub Packages requires a GitHub username and a token with `read:packages`
 `GitHubPackagesPassword`, or `GITHUB_ACTOR` / `GITHUB_TOKEN` in CI).
 
 Shared repository wiring lives in the settings plugin
-`com.xingzhi.github-packages:1.2.0` from the same package repository:
+`com.xingzhi.github-packages:1.3.0` from the same package repository:
 
 ```kotlin
 pluginManagement {
@@ -41,7 +41,7 @@ pluginManagement {
     }
 }
 plugins {
-    id("com.xingzhi.github-packages") version "1.2.0"
+    id("com.xingzhi.github-packages") version "1.3.0"
 }
 xingzhiGitHubPackages {
     modules.addAll(
@@ -74,6 +74,50 @@ coordinator.bootstrap(deviceSerial)
 `bootstrap` falls back to a last-known-good snapshot when refresh fails.
 `refreshNow` does not. License eligibility runs after the snapshot is chosen
 so a signed expiry or revocation is not replaced by an older local license.
+
+`bootstrapLocalFirst` is the cold-start path. Keep the remote-config client's
+`load` / `refresh` validator to offline signature and structure checks, and pass
+license rules only as `licensePolicy`. The coordinator loads once. A signed
+local snapshot that passes `licensePolicy` is applied before refresh, and
+refresh always runs. Refresh failure keeps that snapshot without applying it
+again. Local license failure still refreshes. A signed refresh that fails
+`licensePolicy` is authoritative. `clearConfig` drops the in-memory snapshot
+(including one just applied or left from an earlier publish) and the license
+error is thrown. A rejected local license also clears stale memory while the
+client tries to fetch a replacement. Cancelling an uncommitted download keeps
+a valid local snapshot. If validation is cancelled after a new snapshot has
+been committed, the gate closes until the next check.
+
+```kotlin
+coordinator.bootstrapLocalFirst(deviceSerial) {
+    configFlow.value = null
+}
+```
+
+`monitorLicense` collects `Flow<License?>`. Null is
+`LicenseException.MissingLicense`. Keep "no config published yet" outside this
+flow. Permanent licenses do not read trusted time. Temporary licenses use UTC
+and turn invalid at the first instant after the inclusive expiry date.
+Trusted-time failures retry after `retryDelay` (default one minute).
+
+```kotlin
+monitorLicense(
+    licenses = licenses,
+    serialNumber = deviceSerial,
+    trustedTime = trustedClock,
+)
+```
+
+Create one `BootstrapSession` in the application scope. Its `state` starts at
+`BootstrapState.Checking` and replays the latest verdict to new UI collectors.
+Render protected content only for `Valid`. Use `retry()` after a failure.
+Serial number acquisition and its timeout belong to the device adapter.
+An adapter can emit a failure and keep listening for a late serial number.
+
+Pass a callback that runs `bootstrapLocalFirst` and a flow of the applied
+configurations. A null configuration means no snapshot has been published.
+Call `refresh(serial)` for scheduled work. Set `reuseFor` to let the worker
+share a recent check of the same device. Manual retries bypass this window.
 
 ## Diagnostics
 

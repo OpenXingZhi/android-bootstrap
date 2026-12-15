@@ -5,7 +5,9 @@ import com.xingzhi.remoteconfig.ConfigValidator
 import com.xingzhi.remoteconfig.RemoteConfigClient
 import com.xingzhi.remoteconfig.RemoteConfigException
 import com.xingzhi.remoteconfig.StoredConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 class BootstrapResult<T>(
@@ -19,6 +21,9 @@ class BootstrapResult<T>(
  * Cryptographic, schema, and revision validity decide whether a refresh is authoritative.
  * [licensePolicy] then gates startup and preference application. A trusted signed
  * revocation or expiry is never replaced by an older local license.
+ *
+ * [bootstrap] chooses a snapshot and only then applies it. [bootstrapLocalFirst] may
+ * publish a licensed local snapshot before that refresh.
  */
 class BootstrapCoordinator<T>(
     private val client: RemoteConfigClient<T>,
@@ -57,6 +62,78 @@ class BootstrapCoordinator<T>(
             config = stored.value,
             refreshed = localRevision != revisionOf(stored.value),
         )
+    }
+
+    /**
+     * Applies a licensed local snapshot, then always attempts [client.refresh].
+     *
+     * Configure [client] so [RemoteConfigClient.load] and [RemoteConfigClient.refresh] only
+     * perform offline signature and structure checks. [licensePolicy] is the license gate.
+     * This method calls [RemoteConfigClient.load] once, then [RemoteConfigClient.refresh].
+     *
+     * A signed local snapshot that passes [licensePolicy] is applied before the refresh.
+     * If refresh fails, that snapshot stays in effect and is not applied again. A local
+     * license failure clears stale memory and still refreshes. If refresh fails, that local error
+     * is thrown, matching [bootstrap]. A refresh that commits and then fails [licensePolicy]
+     * is authoritative: [clearConfig] runs (including a snapshot already applied in memory)
+     * and the license error propagates. The older snapshot is not restored.
+     *
+     * [clearConfig] runs in a non-cancellable context after rejection or cancellation
+     * of a committed refresh. Cancellation during a fetch leaves a valid local snapshot intact.
+     *
+     * [BootstrapResult.refreshed] is true only when the committed refresh passed
+     * [licensePolicy]. A passing refresh is applied even if it matches the local snapshot,
+     * so post-commit side effects still run.
+     */
+    suspend fun bootstrapLocalFirst(
+        serialNumber: String,
+        clearConfig: suspend () -> Unit,
+    ): BootstrapResult<T> = withContext(Dispatchers.IO) {
+        val local = client.load()
+        val snapshot = local.getOrNull()
+        val localFailure = snapshot?.let {
+            try {
+                licensePolicy.validate(it.snapshot, it.value)
+                null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                clearAuthoritativeRejection(clearConfig, error)
+                error
+            }
+        }
+        if (snapshot != null && localFailure == null) applyConfig(snapshot.value)
+
+        val stored = client.refresh(serialNumber).getOrElse { error ->
+            if (snapshot != null && localFailure == null) {
+                return@withContext BootstrapResult(snapshot.value, refreshed = false)
+            }
+            throw unwrap(localFailure ?: error)
+        }
+        // The new revision is durable. Never leave the old one visible if the gate
+        // rejects the replacement or the caller cancels its verification.
+        try {
+            licensePolicy.validate(stored.snapshot, stored.value)
+            applyConfig(stored.value)
+        } catch (error: Throwable) {
+            clearAuthoritativeRejection(clearConfig, error)
+            throw error
+        }
+        BootstrapResult(stored.value, refreshed = true)
+    }
+
+    private suspend fun clearAuthoritativeRejection(
+        clearConfig: suspend () -> Unit,
+        licenseError: Throwable,
+    ) {
+        try {
+            withContext(NonCancellable) { clearConfig() }
+        } catch (cancel: CancellationException) {
+            cancel.addSuppressed(licenseError)
+            throw cancel
+        } catch (clearError: Throwable) {
+            licenseError.addSuppressed(clearError)
+        }
     }
 
     private fun unwrap(error: Throwable?): Throwable =
