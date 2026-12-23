@@ -37,4 +37,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "android-bootstrap-build"
-include(":android-bootstrap", ":github-packages")
+include(":android-bootstrap", ":github-packages", ":xingzhi-bom")

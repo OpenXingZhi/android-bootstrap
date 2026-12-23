@@ -22,7 +22,7 @@ java {
 }
 
 dependencies {
-    api("com.xingzhi:remote-config:2.1.0")
+    api("com.xingzhi:remote-config:2.2.0")
     api("com.xingzhi:license:2.0.0")
     api("com.xingzhi:trusted-time:1.2.0")
     api("org.jetbrains.kotlinx:kotlinx-datetime:0.6.1")
